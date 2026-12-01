@@ -13,9 +13,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: python3 verify_xml.py
-      - name: Inspect Treasury's published data links on failure
+      - name: Diagnose official feed discovery
         if: failure()
         run: |
-          curl -fsSL 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2024' | grep -Ei 'src=|\.xml|\.csv|api-url|apiUrl|json-url' | cut -c1-1200 | tail -100
+          python3 - <<'PY'
+          from urllib.request import urlopen
+          from urllib.parse import urljoin
+          from html.parser import HTMLParser
+          import re
+          base = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView'
+          class Links(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  obj = dict(attrs)
+                  if tag == 'script' and obj.get('src', '').startswith('/resource-center/'):
+                      url = urljoin(base, obj['src'])
+                      print(url)
+                      js = urlopen(url).read().decode()
+                      for match in re.finditer(r'.{0,110}(?:\.json|\.xml|fetch\(|\.csv|xmlUrl|baseUrl).{0,110}', js, re.I):
+                          print(match.group())
+                  for k,v in attrs:
+                      if k.startswith('data-') and v and ('json' in v or 'rates/' in v):
+                          print(k,v)
+          Links().feed(urlopen(base).read().decode())
+          PY
