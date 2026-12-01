@@ -30,6 +30,10 @@ class Observation:
 
 
 def parse_year(body: bytes, year: int) -> list[Observation]:
+    return _parse_archive(body, year, year)
+
+
+def _parse_archive(body: bytes, first_year: int, last_year: int) -> list[Observation]:
     root = ET.fromstring(body)
     if root.tag != f"{{{NS['a']}}}feed":
         raise ValueError("Expected an Atom feed")
@@ -39,7 +43,7 @@ def parse_year(body: bytes, year: int) -> list[Observation]:
         if props is None:
             raise ValueError("Missing OData properties")
         day = datetime.fromisoformat(props.findtext("d:NEW_DATE", "", NS)).date()
-        if day.year != year or day in observations:
+        if not first_year <= day.year <= last_year or day in observations:
             raise ValueError(f"Unexpected or duplicate observation date {day}")
         rates = dict.fromkeys(FIELDS.values())
         seen = set()
@@ -65,8 +69,20 @@ def parse_year(body: bytes, year: int) -> list[Observation]:
     return [observations[d] for d in sorted(observations)]
 
 
+def archive_period(year: int) -> tuple[int, int]:
+    if year < 1990:
+        raise ValueError("Treasury par yield history starts in 1990")
+    if year <= 2023:
+        first = year // 10 * 10
+        return first, min(first + 9, 2023)
+    return year, year
+
+
 def fetch_year(year: int) -> bytes:
-    url = f"{ARCHIVES}/par-yield-curve-rates-{year}.xml"
+    """Fetch the official XML archive containing the supplied year."""
+    first, last = archive_period(year)
+    period = str(first) if first == last else f"{first}-{last}"
+    url = f"{ARCHIVES}/par-yield-curve-rates-{period}.xml"
     with urlopen(url, timeout=30) as response:
         return response.read()
 
@@ -81,10 +97,15 @@ def load_rates(start: date, end: date | None = None, *, csv_path=None) -> list[O
     if csv_path is not None:
         return [r for r in read_csv(csv_path) if start <= r.day <= end]
     result = []
-    for year in range(start.year, end.year + 1):
-        rows = parse_year(fetch_year(year), year)
-        if not rows and year < date.today().year:
-            raise ValueError(f"Unexpected empty annual feed for {year}")
+    year = start.year
+    while year <= end.year:
+        first, last = archive_period(year)
+        rows = _parse_archive(fetch_year(year), first, last)
+        observed = {r.day.year for r in rows}
+        for required in range(year, min(last, end.year, date.today().year - 1) + 1):
+            if required not in observed:
+                raise ValueError(f"No records for {required} in Treasury archive {first}-{last}")
+        year = last + 1
         result.extend(row for row in rows if start <= row.day <= end)
     return result
 
