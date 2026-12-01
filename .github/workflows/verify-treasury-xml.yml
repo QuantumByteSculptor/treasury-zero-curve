@@ -1,5 +1,11 @@
 name: Verify live Treasury XML
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - treasury_data.py
+      - verify_xml.py
+      - .github/workflows/verify-treasury-xml.yml
 permissions:
   contents: read
 jobs:
@@ -9,3 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 verify_xml.py
+      - name: Inspect Treasury's published data links on failure
+        if: failure()
+        run: |
+          curl -fsSL 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2024' | grep -Ei 'src=|\.xml|\.csv|api-url|apiUrl|json-url' | cut -c1-1200 | tail -100
