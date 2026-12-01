@@ -24,3 +24,13 @@ jobs:
               row, = load_rates(day)
               print(row.day, row.par_percent[120])
           PY
+      - name: Inspect unquoted historical records
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from treasury_data import fetch_year, NS, FIELDS
+          import xml.etree.ElementTree as ET
+          for p in ET.fromstring(fetch_year(2010)).findall('a:entry/a:content/m:properties', NS):
+              if not any(el.tag.split('}')[-1] in FIELDS for el in p):
+                  print([(el.tag.split('}')[-1], el.text) for el in p])
+          PY
