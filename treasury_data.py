@@ -2,11 +2,11 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from math import isfinite
-from urllib.error import HTTPError
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
-BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages"
+ARCHIVES = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+            "daily-treasury-rate-archives")
 NS = {
     "a": "http://www.w3.org/2005/Atom",
     "m": "http://schemas.microsoft.com/ado/2007/08/dataservices/metadata",
@@ -66,14 +66,8 @@ def parse_year(body: bytes, year: int) -> list[Observation]:
 
 
 def fetch_year(year: int) -> bytes:
-    query = f"?data=daily_treasury_yield_curve&field_tdr_date_value={year}"
-    try:
-        with urlopen(f"{BASE}/xml{query}", timeout=30) as response:
-            return response.read()
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise
-    with urlopen(f"{BASE}/xmlview{query}", timeout=30) as response:
+    url = f"{ARCHIVES}/par-yield-curve-rates-{year}.xml"
+    with urlopen(url, timeout=30) as response:
         return response.read()
 
 
