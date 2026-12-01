@@ -15,7 +15,7 @@ python3 cli.py 2023-10-19 --csv data/2023.csv --years 4.25
 python3 cli.py 2023-10-19 --csv data/2023.csv --method linear_zero --bond 2033-02-15 --coupon 3.5
 ```
 
-Omit `--years` to print the fitted pillars. Omit `--csv` to request the Treasury annual XML feed. For tests, evaluation and graphics, install the pinned analysis environment with Python 3.14.
+Omit `--years` to print the fitted pillars. Omit `--csv` to request the Treasury XML archive. For tests, evaluation and graphics, install the pinned analysis environment with Python 3.14.
 
 ```sh
 python3 -m venv .venv
@@ -60,7 +60,7 @@ All four metrics are dollars per $100 face. On November 20, both methods overpri
 
 ## Data and provenance
 
-The primary source is the US Treasury's nominal Daily Treasury Par Yield Curve. Rates are annual percentage points. The API accepts a date or an inclusive range, requests each year once and returns published dates in order. With a local file the same interface filters Treasury-format CSV records. The supported Treasury history begins in 1990. [Feed specification](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) · [Official CSV archives](https://home.treasury.gov/interest-rates-data-csv-archive/)
+The primary source is the US Treasury's nominal Daily Treasury Par Yield Curve. Rates are annual percentage points. The API accepts a date or an inclusive range, downloads each required XML archive once and returns published dates in order. With a local file the same interface filters Treasury-format CSV records. The supported Treasury history begins in 1990. [Feed specification](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) · [Official CSV archives](https://home.treasury.gov/interest-rates-data-csv-archive/)
 
 ```python
 from datetime import date
@@ -81,7 +81,7 @@ An additional transcription check matched all 299 published rates on 23 dates ac
 
 The offline regression suite replays two complete archived annual XML response bodies through the normal loader. All 500 dates, 6,500 numeric quotes and 500 missing 1.5-month pillars match the local CSV sample. The compressed fixtures preserve the original bytes and the tests check their Git blob IDs. The independently retrieved files can share upstream Treasury data. [Pinned 2023 XML copy](https://github.com/HermanDp45/AlphaTransfer/blob/bb715c67233881f7697d16f23e6e87a6db4ae021/final_solution/data/raw/us_treasury_curve_2023.xml) · [Pinned 2024 XML copy](https://github.com/HermanDp45/AlphaTransfer/blob/bb715c67233881f7697d16f23e6e87a6db4ae021/final_solution/data/raw/us_treasury_curve_2024.xml)
 
-Run `python3 verify_xml.py` for the network check, or dispatch **Verify live Treasury XML** in GitHub Actions after publishing. It downloads both annual feeds through the production loader and exits with an error on a transport failure or discrepancy, including a change in the set of dates or missing tenors. In the December 1, 2026 run, local DNS failed before an HTTPS connection could be made. The web reader separately reported HTTP 404 on the documented 2024 route and identified the xmlview response as text/xml without exposing its body. A successful direct network run is pending.
+Run `python3 verify_xml.py` for the network check, or dispatch **Verify live Treasury XML** in GitHub Actions. The Treasury website now serves static XML archives. Years 1990–2019 are grouped by decade, 2020–2023 share one file, and years from 2024 have individual files. On December 1, 2026 the connected runner downloaded the 2020–2023 and 2024 XML archives directly from Treasury and matched all 500 sample dates, 6,500 quotes and missing pillars. The historical archive contains a display-only record for October 11, 2010 with no published rate. The loader omits such records and preserves genuine quoted zeros. [Official 2020–2023 XML](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-yield-curve-rates-2020-2023.xml) · [Official 2024 XML](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-yield-curve-rates-2024.xml)
 
 To use the primary-source alternative, download the official archive below and pass its filename as csv_path or --csv. [Treasury CSV, 1990–2024](https://home.treasury.gov/system/files/276/yield-curve-rates-1990-2024.csv)
 

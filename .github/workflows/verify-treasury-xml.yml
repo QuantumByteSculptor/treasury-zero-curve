@@ -1,5 +1,11 @@
 name: Verify live Treasury XML
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - treasury_data.py
+      - verify_xml.py
+      - .github/workflows/verify-treasury-xml.yml
 permissions:
   contents: read
 jobs:
@@ -7,5 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: python3 verify_xml.py
+      - name: Check archive boundaries
+        run: |
+          python3 - <<'PY'
+          from treasury_data import load_rates
+          from datetime import date
+          for day in (date(1990,1,2), date(2000,1,3), date(2010,1,4), date(2020,1,2)):
+              row, = load_rates(day)
+              print(row.day, row.par_percent[120])
+          PY

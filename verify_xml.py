@@ -1,4 +1,4 @@
-"""Compare complete live annual Treasury feeds with the frozen CSV sample."""
+"""Compare live Treasury XML archives with the frozen CSV sample."""
 from datetime import date
 from pathlib import Path
 

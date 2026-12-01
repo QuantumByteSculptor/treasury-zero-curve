@@ -69,3 +69,17 @@ def test_frozen_sample_against_published_treasury_tables():
     assert len(tables) == 23
     for reference in tables:
         assert sample[reference.day] == reference
+
+
+def test_grouped_archive_loaded_once_and_display_only_date_omitted(monkeypatch):
+    fetched = []
+    def fetch(year):
+        fetched.append(year)
+        return feed(entry("2010-10-11", "<d:Id>3458</d:Id><d:BC_30YEARDISPLAY>0.00</d:BC_30YEARDISPLAY>"),
+                    entry("2010-12-31", "<d:BC_3MONTH>0.00</d:BC_3MONTH>"),
+                    entry("2011-01-03", "<d:BC_3MONTH>0.12</d:BC_3MONTH>"))
+    monkeypatch.setattr(td, "fetch_year", fetch)
+    a, b = td.load_rates(date(2010, 10, 11), date(2011, 1, 3))
+    assert fetched == [2010]
+    assert (a.day, a.par_percent[3]) == (date(2010, 12, 31), 0)
+    assert b.day == date(2011, 1, 3)
