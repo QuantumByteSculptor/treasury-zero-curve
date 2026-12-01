@@ -31,10 +31,13 @@ jobs:
                       url = urljoin(base, obj['src'])
                       print(url)
                       js = urlopen(url).read().decode()
+                      print(js[:1100])
+                      print(js[js.find("function M(")-800:js.find("function M(")+2300])
+                      print(js[js.find("current.json")-1300:js.find("current.json")+1700])
                       for match in re.finditer(r'.{0,110}(?:\.json|\.xml|fetch\(|\.csv|xmlUrl|baseUrl).{0,110}', js, re.I):
                           print(match.group())
                   for k,v in attrs:
-                      if k.startswith('data-') and v and ('json' in v or 'rates/' in v):
+                      if k.startswith('data-') and v and ('base' in k or 'dfu' in k):
                           print(k,v)
           Links().feed(urlopen(base).read().decode())
           PY
