@@ -4,8 +4,6 @@ from datetime import date
 from hashlib import sha1
 from io import BytesIO
 
-from urllib.error import HTTPError
-
 import pytest
 
 import treasury_data
@@ -20,11 +18,7 @@ def test_archived_http_body_matches_every_quote(monkeypatch, year, blob):
     body = gzip.decompress((ROOT / f"tests/fixtures/treasury-{year}.xml.gz").read_bytes())
     assert sha1(f"blob {len(body)}\0".encode() + body).hexdigest() == blob
     def replay(url, timeout):
-        if year == 2024 and "/xml?" in url:
-            raise HTTPError(url, 404, "Not Found", None, None)
-        route = "xml" if year == 2023 else "xmlview"
-        assert url == (f"{treasury_data.BASE}/{route}?data=daily_treasury_yield_curve"
-                       f"&field_tdr_date_value={year}")
+        assert url == f"{treasury_data.ARCHIVES}/par-yield-curve-rates-{year}.xml"
         return BytesIO(body)
     monkeypatch.setattr(treasury_data, "urlopen", replay)
     compare(year)
