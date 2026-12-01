@@ -64,6 +64,11 @@ def _parse_archive(body: bytes, first_year: int, last_year: int) -> list[Observa
                 raise ValueError(f"Invalid {field} on {day}: {raw}")
             rates[FIELDS[field]] = value
         if not seen:
+            # The 2010 archive includes a non-quotation row with display metadata only.
+            metadata = {f"{{{NS['d']}}}{tag}" for tag in ("Id", "NEW_DATE", "BC_30YEARDISPLAY")}
+            if (props.findtext("d:BC_30YEARDISPLAY", None, NS) == "0.00"
+                    and all(el.tag in metadata for el in props)):
+                continue
             raise ValueError(f"No recognized Treasury pillars on {day}")
         observations[day] = Observation(day, rates)
     return [observations[d] for d in sorted(observations)]
