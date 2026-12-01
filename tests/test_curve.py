@@ -62,10 +62,42 @@ def test_month_end_bond_and_dv01():
     assert quote["accrued"] == 0
     quote = bond(c, date(2024, 4, 30), date(2025, 2, 28), 4.)
     frac = (date(2024,8,31)-date(2024,4,30)).days / 184
-    t1 = frac/2
+    t1 = 4/12  # April 30 to August 31 spans four settlement-anchored months.
     def pv(bump):
         return (2*c.discount(t1)*exp(-bump*t1)
                 + 102*c.discount(t1+.5)*exp(-bump*(t1+.5)))
     assert quote["dirty"] == pytest.approx(pv(0))
     assert quote["dv01"] == pytest.approx((pv(-.0001)-pv(.0001))/2)
     assert quote["dirty"] - quote["clean"] == pytest.approx(2*(1-frac))
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("continuous_rate", [-.01, 0., 1e-18, .045])
+def test_flat_curve_recovers_independent_off_grid_prices(method, continuous_rate):
+    from math import expm1
+    # Analytic bond prices from a known discount function, without using Curve.
+    quotes = {m: 100*expm1(continuous_rate*m/12)/(m/12) if m <= 6 else
+              200*expm1(continuous_rate/2) for m in (1, 3, 6, 12, 24, 84, 360)}
+    curve = Curve(quotes, method)
+    for t in (1/12, .17, .87, 2.67, 19.125, 30):
+        assert curve.zero_percent(t) == pytest.approx(100*continuous_rate, abs=1e-26, rel=2e-14)
+        assert curve.discount(t) == pytest.approx(exp(-continuous_rate*t), abs=3e-14, rel=0)
+    # The short end remains observable even when exp(log D) rounds to one.
+    assert curve.zero_percent(1/12) == pytest.approx(100*continuous_rate, abs=1e-28, rel=1e-14)
+    assert curve.par_percent(1/12) == pytest.approx(quotes[1], abs=1e-28, rel=1e-14)
+
+
+def test_date_clock_is_independent_of_coupon_schedule():
+    from curve import curve_time
+    settle = date(2024, 1, 31)
+    curve = Curve({6: 4., 12: 4., 24: 4.})
+    assert curve_time(settle, date(2024, 2, 29)) == 1/12
+    assert curve_time(settle, date(2024, 3, 15)) == pytest.approx((1 + 15/31)/12)
+    # Strip the final cash flow from a two-payment bond using a zero-coupon bond.
+    # The remaining coupon must match a standalone claim on the same payment date.
+    last, first = date(2025, 2, 28), date(2024, 8, 31)
+    # A February 2025 maturity also pays in February 2024; settle after that date.
+    settle = date(2024, 4, 17)
+    price = bond(curve, settle, last, 4.)["dirty"]
+    strip = bond(curve, settle, last, 0.)["dirty"]
+    assert price - 1.02*strip == pytest.approx(.02*bond(curve, settle, first, 0.)["dirty"])

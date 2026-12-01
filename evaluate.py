@@ -10,13 +10,12 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 import numpy as np
 
+from charts import LABEL, plot_curves, plot_errors
 from curve import Curve, METHODS
 from treasury_data import read_csv
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "figures"
-LABEL = {"log_discount": "Log-linear discount", "linear_zero": "Linear zero"}
-COLORS = ("#006b70", "#b65127")
 FOCUS = date(2023, 10, 19)
 
 
@@ -27,9 +26,15 @@ def bootstrap_indices(days):
 
 
 def compare(rows):
+    rows = sorted(rows, key=lambda row: row.day)
+    if not rows or len({row.day for row in rows}) != len(rows):
+        raise ValueError("Evaluation requires distinct observation dates")
     results = {}
     detail = []
     flags = []
+    samples = bootstrap_indices(len(rows))
+    by_tenor = []
+    day_means = []
     for method in METHODS:
         daily_errors = []
         repricing = 0.
@@ -42,23 +47,42 @@ def compare(rows):
             flags.extend((row.day, method, *v) for v in violations)
             for m, q in quotes.items():
                 repricing = max(repricing, abs(curve.par_percent(m / 12) - q) * 100)
-            errors = []
+            errors = {}
             for m in sorted(quotes)[1:-1]:
                 training = quotes.copy()
                 target = training.pop(m)
                 fitted = Curve(training, method).par_percent(m / 12)
                 error = (fitted - target) * 100
                 detail.append((row.day, method, m, target, fitted, error))
-                errors.append(error)
+                errors[m] = error
+            if not errors:
+                raise ValueError(f"No interior quote to evaluate on {row.day}")
             daily_errors.append(errors)
-        # Both endpoints and the interior tenor set are constant in this frozen sample.
-        errors = np.asarray(daily_errors)
-        means = abs(errors).mean(axis=1)
-        ci = np.percentile(means[bootstrap_indices(len(rows))].mean(axis=1), [2.5, 97.5])
+        means = np.array([np.mean(np.abs(list(d.values()))) for d in daily_errors])
+        day_means.append(means)
+        ci = np.percentile(means[samples].mean(axis=1), [2.5, 97.5])
+        tenors = sorted(set().union(*daily_errors))
+        for m in tenors:
+            values = np.abs([d.get(m, np.nan) for d in daily_errors])
+            blocks = values[samples]
+            counts = np.isfinite(blocks).sum(axis=1)
+            valid = counts > 0
+            draws = np.nansum(blocks[valid], axis=1) / counts[valid]
+            low, high = np.percentile(draws, [2.5, 97.5])
+            by_tenor.append((method, m, np.isfinite(values).sum(), np.nanmean(values), low, high))
+        errors = np.array([e for d in daily_errors for e in d.values()])
         results[method] = dict(n=errors.size, mae=means.mean(), low=ci[0], high=ci[1],
                                rmse=np.sqrt(np.mean(errors**2)), bias=errors.mean(),
                                flagged=flagged_days, max_fit=repricing)
+    diff = day_means[1] - day_means[0]
+    low, high = np.percentile(diff[samples].mean(axis=1), [2.5, 97.5])
+    print(f"Paired daily MAE, linear zero minus log discount: {diff.mean():.3f} bp "
+          f"(95% interval {low:.3f}, {high:.3f})")
+    fig = plot_errors(by_tenor)
+    fig.savefig(OUT / "holdout-errors.png", dpi=180)
+    plt.close(fig)
     for name, headers, records in [
+        ("tenor-errors", ["method","months","count","mae_bp","low_bp","high_bp"], by_tenor),
         ("holdouts", ["day","method","months","official_percent","predicted_percent","error_bp"], detail),
         ("violations", ["day","method","start_years","end_years","minimum_forward_decimal"], flags),
     ]:
@@ -67,29 +91,6 @@ def compare(rows):
             writer.writerow(headers)
             writer.writerows(records)
     return results
-
-
-def plot_curves(row):
-    fig, (ax, diff) = plt.subplots(2, 1, figsize=(8.5, 5), sharex=True,
-                                  height_ratios=(3, 1), layout="constrained")
-    t = np.linspace(1/12, 30, 600)
-    values = []
-    for method, color in zip(METHODS, COLORS):
-        c = Curve(row.par_percent, method)
-        z = np.array([c.zero_percent(u) for u in t])
-        values.append(z)
-        ax.plot(t, z, color=color, label=LABEL[method], ls="-" if method == "log_discount" else "--")
-    points = sorted((m/12, q) for m,q in row.par_percent.items() if q is not None)
-    ax.scatter(*zip(*points), s=19, color="#263747", label="Published par", zorder=4)
-    ax.set(title=f"US Treasury par and fitted zero yields  |  {row.day}", ylabel="Annual rate (%)")
-    ax.legend(frameon=False, ncol=3, fontsize=9)
-    diff.plot(t, (values[1]-values[0])*100, color=COLORS[1])
-    diff.axhline(0, color="gray", lw=.6)
-    diff.set(xlabel="Maturity (years)", ylabel="Zero spread\n(bp)")
-    for axis in (ax, diff):
-        axis.grid(axis="y", alpha=.2)
-        axis.spines[["top","right"]].set_visible(False)
-    return fig
 
 
 def report(rows, results, figure):
@@ -103,8 +104,8 @@ def report(rows, results, figure):
         canvas = fig.add_axes([.07,.39,.86,.40])
         canvas.imshow(plt.imread(figure))
         canvas.axis("off")
-        paragraph(.35, "The upper panel compares continuously compounded zero yields with published par yields. "
-                  "The lower panel shows linear zero minus log-linear discount. October 19, 2023 illustrates a "
+        paragraph(.35, "The left panels compare continuously compounded zero rates with published par rates and show the spread between methods. "
+                  "The right panels show discount factors and instantaneous forwards. October 19, 2023 illustrates a "
                   "curve with elevated short rates and a rising long end.")
         paragraph(.23, "We fit each pillar to a synthetic par instrument. Up to six months it pays simple interest at maturity. "
                   "Longer instruments pay semiannual coupons. Both fits use D(0) = 1. Between pillars we interpolate "
@@ -125,17 +126,15 @@ def report(rows, results, figure):
         table.auto_set_font_size(False)
         table.set_fontsize(9)
         table.scale(1,1.8)
-        paragraph(.56,"Flagged days have at least one negative instantaneous forward on the full fitted curve. "
-                  "We check segment extrema analytically. Exponentiating finite interpolated log discounts "
-                  "enforces positive discount factors. A negative forward is a violation of the nonnegative-rate "
-                  "assumption. Negative rates can be economically admissible.")
-        paragraph(.40,"Treasury has already smoothed the target rates. This experiment measures interpolation "
-                  "against the published curve. It does not measure pricing accuracy against traded bonds. "
-                  "Endpoint extrapolation is excluded. Historical coverage changes, and this two-year window "
-                  "provides limited evidence about other rate regimes.")
-        paragraph(.25,"Prices use regular semiannual periods and omit holiday adjustments, issue stubs, "
-                  "inflation indexing and floating coupons. Reproduction, data provenance and per-quote "
-                  "errors accompany this note in the repository.")
+        canvas = fig.add_axes([.09, .32, .82, .27])
+        canvas.imshow(plt.imread(OUT / "holdout-errors.png"))
+        canvas.axis("off")
+        paragraph(.29, "A flagged day has a negative instantaneous forward on the full fit. Both segment "
+                  "endpoints are checked. Negative rates can be economically admissible. Treasury smooths the "
+                  "published targets, so these errors measure reconstruction of its curve. Independent security "
+                  "prices would be needed to assess pricing accuracy.")
+        paragraph(.15, "The sample covers two years. Endpoint extrapolation is excluded. Pricing assumes "
+                  "regular nominal coupons, a common settlement-based discount clock and unadjusted payment dates.")
         pdf.savefig(fig)
         plt.close(fig)
 

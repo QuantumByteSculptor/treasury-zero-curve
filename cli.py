@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--method", choices=METHODS, default=METHODS[0])
     parser.add_argument("--bond", type=date.fromisoformat, metavar="MATURITY")
     parser.add_argument("--coupon", type=float, metavar="PERCENT")
+    parser.add_argument("--plot", metavar="PATH", help="Save a comparison chart (PNG, PDF or SVG)")
     args = parser.parse_args()
     if (args.bond is None) != (args.coupon is None):
         parser.error("--bond and --coupon must be supplied together")
@@ -33,6 +34,10 @@ def main():
                       zero_percent=curve.zero_percent(args.years))
     if args.bond:
         result["bond"] = bond(curve, row.day, args.bond, args.coupon)
+    if args.plot:
+        from charts import plot_curves
+        figure = plot_curves(row)
+        figure.savefig(args.plot, dpi=180)
     print(json.dumps(result, indent=2))
 
 

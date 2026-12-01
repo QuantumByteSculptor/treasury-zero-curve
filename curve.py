@@ -2,13 +2,15 @@
 from bisect import bisect_left
 from calendar import monthrange
 from datetime import date
-from math import exp, isfinite, log
+from math import exp, expm1, isfinite, log1p, sinh
 
 METHODS = ("log_discount", "linear_zero")
 
 
 def payments(t):
     """Synthetic par instrument. Short pillars use a single simple-interest payment."""
+    if not isfinite(t) or t <= 0:
+        raise ValueError("Maturity must be positive and finite")
     if t <= 0.5:
         return [(t, t)]
     if 2 * t != int(2 * t):
@@ -27,7 +29,7 @@ class Curve:
             if percent is None:
                 continue
             t, rate = months / 12, percent / 100
-            if t <= 0 or not isfinite(rate):
+            if not isfinite(t) or t <= 0 or not isfinite(rate):
                 raise ValueError(f"Invalid pillar at {months} months")
             self._fit(t, rate)
         if len(self.times) < 2:
@@ -41,27 +43,34 @@ class Curve:
 
     def _fit(self, t, rate):
         prev, base = self.times[-1], self.logs[-1]
+        schedule = payments(t)
         known = 0.0
         pending = []
-        for u, accrual in payments(t):
-            cash = rate * accrual + (u == t)
+        for u, accrual in schedule[:-1]:
             if u <= prev:
-                known += cash * self.discount(u)
+                known += rate * accrual * self.discount(u)
             else:
                 a, b = self._weight(u, prev, t)
-                pending.append((cash * exp(a * base), b))
+                pending.append((rate * accrual * exp(a * base), b))
+        terminal_coupon = rate * schedule[-1][1]
+        if terminal_coupon <= -1:
+            raise ValueError(f"Nonpositive final cash flow at {t} years")
+        log_final_cash = log1p(terminal_coupon)
 
         def residual(value):
-            return known + sum(c * exp(b * value) for c, b in pending) - 1
+            return expm1(log_final_cash + value) + known + sum(
+                c * exp(b * value) for c, b in pending)
 
-        if len(pending) == 1 and pending[0][0] > 0 and known < 1:
-            root = log((1 - known) / pending[0][0])
+        if not pending and known < 1:
+            root = log1p(-known) - log_final_cash
         else:
             lo, hi = -32., 32.
-            if residual(lo) * residual(hi) > 0:
+            if residual(lo) > 0 or residual(hi) < 0:
                 raise ValueError(f"Cannot bracket the discount factor at {t} years")
-            for _ in range(53):
+            for _ in range(120):
                 mid = (lo + hi) / 2
+                if mid == lo or mid == hi:
+                    break
                 if residual(mid) > 0:
                     hi = mid
                 else:
@@ -72,37 +81,66 @@ class Curve:
         self.times.append(t)
         self.logs.append(root)
 
-    def discount(self, t):
+    def log_discount(self, t):
         if not 0 <= t <= self.times[-1]:
             raise ValueError(f"Maturity {t} outside curve support [0, {self.times[-1]}]")
         if t == 0:
-            return 1.
+            return 0.
         i = bisect_left(self.times, t)
         a, b = self._weight(t, self.times[i-1], self.times[i])
-        return exp(a * self.logs[i-1] + b * self.logs[i])
+        return a * self.logs[i-1] + b * self.logs[i]
+
+    def discount(self, t):
+        return exp(self.log_discount(t))
 
     def zero_percent(self, t):
         if t <= 0:
             raise ValueError("A zero rate requires positive maturity")
-        return -100 * log(self.discount(t)) / t
+        return -100 * self.log_discount(t) / t
 
     def par_percent(self, t):
         annuity = sum(a * self.discount(u) for u, a in payments(t))
-        return 100 * (1 - self.discount(t)) / annuity
+        return -100 * expm1(self.log_discount(t)) / annuity
+
+    def forward_segments(self):
+        """One-sided instantaneous forwards at each segment boundary, in decimals."""
+        for i in range(1, len(self.times)):
+            left, right = self.times[i-1:i+1]
+            x, y = self.logs[i-1:i+1]
+            if self.method == "linear_zero" and left:
+                zl, zr = -x / left, -y / right
+                slope = (zr - zl) / (right - left)
+                yield left, right, zl + left*slope, zr + right*slope
+            else:
+                forward = (x - y) / (right - left)
+                yield left, right, forward, forward
 
     def negative_forward_intervals(self):
-        intervals = []
-        for i in range(1, len(self.times)):
-            l, r = self.times[i-1:i+1]
-            x, y = self.logs[i-1:i+1]
-            minimum = (x - y) / (r - l)
-            if self.method == "linear_zero" and l:
-                zl, zr = -x/l, -y/r
-                slope = (zr - zl) / (r - l)
-                minimum = min(zl + l*slope, zr + r*slope)
-            if minimum < -1e-12:
-                intervals.append((l, r, minimum))
-        return intervals
+        return [(l, r, min(f, g)) for l, r, f, g in self.forward_segments()
+                if min(f, g) < -1e-12]
+
+
+def roll_months(anchor, months):
+    """Preserve month-end or the original day, clipping short months."""
+    y, m = divmod(anchor.year * 12 + anchor.month - 1 + months, 12)
+    last = monthrange(y, m + 1)[1]
+    month_end = anchor.day == monthrange(anchor.year, anchor.month)[1]
+    return date(y, m + 1, last if month_end else min(anchor.day, last))
+
+
+def curve_time(settlement, payment):
+    """Valuation-anchored calendar months with actual-day interpolation within a month."""
+    if payment < settlement:
+        raise ValueError("Payment precedes settlement")
+    months = (payment.year - settlement.year)*12 + payment.month - settlement.month
+    left = roll_months(settlement, months)
+    if payment < left:
+        months -= 1
+        left = roll_months(settlement, months)
+    if payment == left:
+        return months / 12
+    right = roll_months(settlement, months + 1)
+    return (months + (payment-left).days / (right-left).days) / 12
 
 
 def bond(curve, settlement: date, maturity: date, coupon_percent: float):
@@ -110,23 +148,17 @@ def bond(curve, settlement: date, maturity: date, coupon_percent: float):
     if maturity <= settlement or not isfinite(coupon_percent) or coupon_percent < 0:
         raise ValueError("Expected a future maturity and finite nonnegative coupon")
     future = []
-    end_of_month = maturity.day == monthrange(maturity.year, maturity.month)[1]
-    month_index = maturity.year * 12 + maturity.month - 1
-    while True:
-        year, month = divmod(month_index, 12)
-        last = monthrange(year, month + 1)[1]
-        d = date(year, month + 1, last if end_of_month else min(last, maturity.day))
-        if d <= settlement:
-            break
+    d = maturity
+    while d > settlement:
         future.append(d)
-        month_index -= 6
+        d = roll_months(maturity, -6 * len(future))
     fraction = (future[-1] - settlement).days / (future[-1] - d).days
     coupon = coupon_percent / 2
     accrued = coupon * (1 - fraction)
     dirty = dv01 = 0.
-    for i in range(len(future)):
-        t = (i + fraction) / 2
-        pv = (coupon + 100 * (i == len(future) - 1)) * curve.discount(t)
+    for payment in future:
+        t = curve_time(settlement, payment)
+        pv = (coupon + 100 * (payment == maturity)) * curve.discount(t)
         dirty += pv
-        dv01 += pv * (exp(0.0001*t) - exp(-0.0001*t)) / 2
+        dv01 += pv * sinh(0.0001*t)
     return dict(dirty=dirty, clean=dirty-accrued, accrued=accrued, dv01=dv01)

@@ -57,3 +57,15 @@ def test_historical_csv_with_unavailable_pillars(tmp_path):
     row, = td.load_rates(date(1990, 1, 2), csv_path=csv)
     assert row.missing_months == (1, 1.5, 2, 4, 240)
     assert row.par_percent[120] == 7.94
+
+
+def test_frozen_sample_against_published_treasury_tables():
+    from pathlib import Path
+
+    tests = Path(__file__).resolve().parent
+    tables = td.read_csv(tests / "fixtures" / "treasury_table_checks.csv")
+    sample = {row.day: row for year in (2023, 2024)
+              for row in td.read_csv(tests.parent / "data" / f"{year}.csv")}
+    assert len(tables) == 23
+    for reference in tables:
+        assert sample[reference.day] == reference
