@@ -18,7 +18,8 @@ def test_archived_http_body_matches_every_quote(monkeypatch, year, blob):
     body = gzip.decompress((ROOT / f"tests/fixtures/treasury-{year}.xml.gz").read_bytes())
     assert sha1(f"blob {len(body)}\0".encode() + body).hexdigest() == blob
     def replay(url, timeout):
-        assert url == f"{treasury_data.ARCHIVES}/par-yield-curve-rates-{year}.xml"
+        period = "2020-2023" if year == 2023 else "2024"
+        assert url == f"{treasury_data.ARCHIVES}/par-yield-curve-rates-{period}.xml"
         return BytesIO(body)
     monkeypatch.setattr(treasury_data, "urlopen", replay)
     compare(year)
