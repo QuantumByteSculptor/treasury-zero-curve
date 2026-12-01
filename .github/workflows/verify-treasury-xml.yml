@@ -15,29 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: python3 verify_xml.py
-      - name: Diagnose official feed discovery
+      - name: Identify the archive format on failure
         if: failure()
         run: |
           python3 - <<'PY'
-          from urllib.request import urlopen
-          from urllib.parse import urljoin
-          from html.parser import HTMLParser
-          import re
-          base = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView'
-          class Links(HTMLParser):
-              def handle_starttag(self, tag, attrs):
-                  obj = dict(attrs)
-                  if tag == 'script' and obj.get('src', '').startswith('/resource-center/'):
-                      url = urljoin(base, obj['src'])
-                      print(url)
-                      js = urlopen(url).read().decode()
-                      print(js[:1100])
-                      print(js[js.find("function M(")-800:js.find("function M(")+2300])
-                      print(js[js.find("current.json")-1300:js.find("current.json")+1700])
-                      for match in re.finditer(r'.{0,110}(?:\.json|\.xml|fetch\(|\.csv|xmlUrl|baseUrl).{0,110}', js, re.I):
-                          print(match.group())
-                  for k,v in attrs:
-                      if k.startswith('data-') and v and ('base' in k or 'dfu' in k):
-                          print(k,v)
-          Links().feed(urlopen(base).read().decode())
+          from treasury_data import fetch_year
+          import xml.etree.ElementTree as ET
+          for year in (1990, 2023, 2024, 2026):
+              try:
+                  body = fetch_year(year)
+                  print(year, body[:2600], ET.fromstring(body).tag)
+              except Exception as error:
+                  print(year, error)
           PY
