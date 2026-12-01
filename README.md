@@ -22,6 +22,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pytest -q
 .venv/bin/python evaluate.py
+.venv/bin/python market_prices.py
 .venv/bin/python cli.py 2024-12-31 --csv data/2024.csv --plot year-end.pdf
 ```
 
@@ -40,7 +41,22 @@ On every observed day, remove each of the 11 interior quotes separately, recalib
 
 The **paired** difference in daily MAE (linear zero minus log-linear discount) is −0.59 bp, with a 95% interval of −0.81 to −0.35 bp. Each bootstrap draw uses identical dates for both methods. At one year, the MAEs are 8.38 and 18.79 bp respectively. At twenty years they are 20.65 and 16.84 bp. The latter holdout leaves a twenty-year gap between the surviving ten- and thirty-year pillars. The per-tenor intervals are pointwise and use only observed quotes. The CSV includes their counts. [Error statistics by maturity](figures/tenor-errors.csv)
 
-The maximum absolute in-sample par repricing error was below 3 × 10⁻¹³ bp for both methods. This checks the calibration equations. Treasury has already smoothed the target curve, so holdout accuracy describes recovery of that published shape. An independent bond-price evaluation would require security-level prices and settlement conventions.
+The maximum absolute in-sample par repricing error was below 3 × 10⁻¹³ bp for both methods. This checks the calibration equations. Treasury has already smoothed the target curve, so holdout accuracy describes recovery of that published shape. The separate execution benchmark below uses security-level prices and settlement dates.
+
+## Executed Treasury buyback prices
+
+Four 2024 operations provide 44 security-operation observations. Each price is the volume-weighted average accepted **clean** price for one CUSIP in one operation, rounded to three decimals. The files include every accepted nominal security in these four releases. The per-operation counts and accepted par amounts reconcile to Treasury's published totals. [September 10 results](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2024/BBR_20240910174000.pdf) · [November 13 results](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2024/BBR_20241113184000.pdf) · [November 20 results](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2024/BBR_20241120184000.pdf) · [December 4 results](https://www.treasurydirect.gov/instit/annceresult/press/preanre/2024/BBR_20241204184000.pdf) · [Treasury clean-price definition](https://www.treasurydirect.gov/files/laws-and-regulations/buyback-rules/bb-reg-gsr-buyback.pdf)
+
+Fit each method to the operation day's CMT curve and apply it to the security's actual coupon, maturity and reported settlement date. A cash flow at T after settlement S receives the forward discount factor D(T)/D(S), with both times measured from the operation date. Subtract accrued interest at settlement to obtain the comparable clean price. Aggregate errors give each CUSIP-operation equal weight. Positive error means the model priced the bond higher than Treasury paid.
+
+| Interpolation | MAE | RMSE | Mean signed error | Largest absolute error |
+|---|---:|---:|---:|---:|
+| Log-linear discount | 0.3797 | 0.6375 | +0.3762 | 1.6266 |
+| Linear zero | 0.3354 | 0.5676 | +0.3352 | 1.4876 |
+
+All four metrics are dollars per $100 face. On November 20, both methods overpriced all 14 accepted long bonds, with MAEs of 1.0934 and 0.9702 respectively. On the other three dates, each method's operation-level MAE was below 0.051. These dates were selected to cover several maturity buckets. Operations differ in maturity, liquidity and timing. A daily par curve can reflect information arriving after the buyback. With only four operation dates, this comparison cannot isolate those effects or establish performance across the secondary market. [Input observations](data/buybacks-2024.csv) · [Prices and signed errors by CUSIP](figures/buyback-prices.csv)
+
+![Model minus executed clean price for each accepted security, grouped by date](figures/buyback-prices.png)
 
 ## Data and provenance
 
@@ -63,7 +79,11 @@ An additional transcription check matched all 299 published rates on 23 dates ac
 
 ### If the live feed changes
 
-During the December 1, 2026 check the web reader returned 404 for the documented annual /pages/xml route and identified the 2025 /pages/xmlview response as text/xml. The parser tries the latter on HTTP 404. The local environment could not resolve the Treasury host, so the annual XML path and agreement of every frozen observation with the live archive remain unverified. The CSV path was exercised end to end. To use the primary-source alternative, download the official archive below and pass its filename as csv_path or --csv. [Treasury CSV, 1990–2024](https://home.treasury.gov/system/files/276/yield-curve-rates-1990-2024.csv)
+The offline regression suite replays two complete archived annual XML response bodies through the normal loader. All 500 dates, 6,500 numeric quotes and 500 missing 1.5-month pillars match the local CSV sample. The compressed fixtures preserve the original bytes and the tests check their Git blob IDs. The independently retrieved files can share upstream Treasury data. [Pinned 2023 XML copy](https://github.com/HermanDp45/AlphaTransfer/blob/bb715c67233881f7697d16f23e6e87a6db4ae021/final_solution/data/raw/us_treasury_curve_2023.xml) · [Pinned 2024 XML copy](https://github.com/HermanDp45/AlphaTransfer/blob/bb715c67233881f7697d16f23e6e87a6db4ae021/final_solution/data/raw/us_treasury_curve_2024.xml)
+
+Run `python3 verify_xml.py` for the network check, or dispatch **Verify live Treasury XML** in GitHub Actions after publishing. It downloads both annual feeds through the production loader and exits with an error on a transport failure or discrepancy, including a change in the set of dates or missing tenors. In the December 1, 2026 run, local DNS failed before an HTTPS connection could be made. The web reader separately reported HTTP 404 on the documented 2024 route and identified the xmlview response as text/xml without exposing its body. A successful direct network run is pending.
+
+To use the primary-source alternative, download the official archive below and pass its filename as csv_path or --csv. [Treasury CSV, 1990–2024](https://home.treasury.gov/system/files/276/yield-curve-rates-1990-2024.csv)
 
 FRED also distributes constant-maturity series such as DGS3MO, DGS2 and DGS10. For manual recovery, download each available series, align on publication date and retain dots or unavailable tenors as missing. Convert the result to the sample CSV layout and record the source and retrieval date. FRED maturity coverage can differ. [FRED ten-year constant maturity](https://fred.stlouisfed.org/series/DGS10)
 
@@ -76,10 +96,10 @@ Start at D(0) = 1. For a short pillar with annual decimal coupon c and term T of
 
 Both methods use a constant zero rate between time zero and the shortest available pillar, and reject queries beyond the longest available pillar. Short rates use a simplified simple-interest convention and exact month fractions. Treasury quotes its par curve on a bond-equivalent basis. The simple-interest mapping below six months is a modeling approximation. A published CMT is a fitted constant-maturity quote and need not equal the yield on an individual bill. [Treasury explanation of quotation and day-count conventions](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/interest-rates-frequently-asked-questions)
 
-Bond prices use a face value of 100, a fixed annual coupon in percent, regular semiannual cash flows counted backward from maturity, and an end-of-month roll for month-end maturities. The valuation date is settlement. Accrued interest uses actual elapsed days divided by actual days in the bond's coupon period. Discounting uses a single settlement-anchored calendar for all securities. A payment exactly N calendar months after settlement maps to N/12 years. Between monthly anniversaries, the fractional month is the elapsed fraction of that actual month interval. For example, from January 31, 2024, February 29 maps to 1/12 and March 15 to (1 + 15/31)/12. This project convention keeps dated payments aligned with the published month pillars. On a coupon date the model excludes that day's payment. Dirty price discounts remaining cash flows. Clean price subtracts accrued interest. DV01 is half the dirty-price difference between parallel continuous zero shifts of −1 and +1 bp, per 100 face. This measures a zero-curve shift. A par-quote shock followed by recalibration defines a different sensitivity.
+Bond prices use a face value of 100, a fixed annual coupon in percent, regular semiannual cash flows counted backward from maturity, and an end-of-month roll for month-end maturities. By default the curve date is settlement. Supply curve_date to bond() to price for a later settlement using forward discount factors. Accrued interest uses actual elapsed days divided by actual days in the bond's coupon period. Discounting uses a single curve-date-anchored calendar for all securities. A payment exactly N calendar months after the curve date maps to N/12 years. Between monthly anniversaries, the fractional month is the elapsed fraction of that actual month interval. For example, from January 31, 2024, February 29 maps to 1/12 and March 15 to (1 + 15/31)/12. This project convention keeps dated payments aligned with the published month pillars. On a coupon date the model excludes that day's payment. Dirty price discounts remaining cash flows. Clean price subtracts accrued interest. DV01 is half the dirty-price difference between parallel continuous zero shifts of −1 and +1 bp, per 100 face. This measures a zero-curve shift. A par-quote shock followed by recalibration defines a different sensitivity.
 
 Finite log discounts imply positive discount factors. For each full calibration we additionally test for increasing discounts under a nonnegative-forward assumption. We check the constant forward or both one-sided segment endpoints, with a decimal-rate tolerance of 1e-12. Violations retain their interval and minimum forward. Negative rates can be economically admissible. These checks cover model consistency, and cannot establish the absence of arbitrage across traded securities.
 
 Analytic regression tests also generate par quotes from a known flat continuous zero rate, then compare recovered discount factors and zero rates at unseen maturities. Cases include negative, zero and near-zero rates. These tests complement the historical cash-flow repricing checks.
 
-The model covers nominal regular fixed-coupon securities and zero-coupon cash flows within curve support. Auction stubs, settlement lags, holiday rolls, STRIPS quotation conventions, TIPS, FRNs and security-specific liquidity require additional conventions. The two-year comparison covers one market regime.
+The model covers nominal regular fixed-coupon securities and zero-coupon cash flows within curve support. Auction stubs, automatic settlement calendars, holiday rolls, STRIPS quotation conventions, TIPS, FRNs and security-specific liquidity require additional conventions. The two-year comparison covers one market regime.

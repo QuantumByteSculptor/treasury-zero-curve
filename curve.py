@@ -143,10 +143,13 @@ def curve_time(settlement, payment):
     return (months + (payment-left).days / (right-left).days) / 12
 
 
-def bond(curve, settlement: date, maturity: date, coupon_percent: float):
+def bond(curve, settlement: date, maturity: date, coupon_percent: float, *, curve_date=None):
     """Clean and dirty price, accrued interest and parallel zero DV01 per 100 face."""
     if maturity <= settlement or not isfinite(coupon_percent) or coupon_percent < 0:
         raise ValueError("Expected a future maturity and finite nonnegative coupon")
+    anchor = curve_date or settlement
+    settle_time = curve_time(anchor, settlement)
+    settle_discount = curve.discount(settle_time)
     future = []
     d = maturity
     while d > settlement:
@@ -157,8 +160,8 @@ def bond(curve, settlement: date, maturity: date, coupon_percent: float):
     accrued = coupon * (1 - fraction)
     dirty = dv01 = 0.
     for payment in future:
-        t = curve_time(settlement, payment)
-        pv = (coupon + 100 * (payment == maturity)) * curve.discount(t)
+        t = curve_time(anchor, payment)
+        pv = (coupon + 100 * (payment == maturity)) * curve.discount(t) / settle_discount
         dirty += pv
-        dv01 += pv * sinh(0.0001*t)
+        dv01 += pv * sinh(0.0001*(t - settle_time))
     return dict(dirty=dirty, clean=dirty-accrued, accrued=accrued, dv01=dv01)
