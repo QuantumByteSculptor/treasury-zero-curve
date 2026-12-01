@@ -1,0 +1,76 @@
+# Reconstructing the US Treasury zero curve
+
+How accurately can a bootstrap recover a published Treasury par yield when that maturity is withheld? Across 500 daily curves in 2023–2024, linear interpolation of continuously compounded zero rates recovered an interior par yield with **7.42 bp mean absolute error**. Log-linear interpolation of discount factors gave **8.00 bp**. Both methods repriced the synthetic instruments used for calibration to numerical precision.
+
+![Published par yields and fitted zero yields for October 19, 2023, with the difference between methods in basis points](figures/curves.png)
+
+The lower panel shows linear zero minus log-linear discount. The dots are par yields. Their distance from the zero curves is expected because coupon payments occur before maturity. [Two-page research note](figures/research-note.pdf)
+
+## Reproduce
+
+From the repository root, the pricing CLI and both data loaders use only the Python standard library (3.11+). The frozen CSVs make these commands work offline.
+
+```sh
+python3 cli.py 2023-10-19 --csv data/2023.csv --years 4.25
+python3 cli.py 2023-10-19 --csv data/2023.csv --method linear_zero --bond 2033-02-15 --coupon 3.5
+```
+
+Omit `--years` to print the fitted pillars. Omit `--csv` to request the Treasury annual XML feed. For tests, evaluation and graphics, install the pinned analysis environment with Python 3.14.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pytest -q
+.venv/bin/python evaluate.py
+```
+
+The evaluation writes the [individual predictions](figures/holdouts.csv), [flagged forward intervals](figures/violations.csv), figure and PDF. Absolute error uses the recovered **par** yield. Comparing the omitted par quote directly to a fitted zero would mix two different rates.
+
+## Results
+
+| Interpolation | Held-out quotes | MAE (bp) | 95% interval for MAE | RMSE (bp) | Mean signed error (bp) | Full curves flagged |
+|---|---:|---:|---:|---:|---:|---:|
+| Log-linear discount | 5,500 | 8.00 | 7.23–8.73 | 10.84 | −3.32 | 0/500 (0%) |
+| Linear zero | 5,500 | 7.42 | 6.72–8.16 | 10.07 | +1.22 | 0/500 (0%) |
+
+On every observed day, remove each of the 11 interior quotes separately, recalibrate all subsequent knots, then predict the omitted instrument's par coupon. The 1-month and 30-year endpoints remain in the calibration to avoid extrapolation. Each day contributes equally. The signed error is predicted minus published. The 95% percentile intervals resample complete days in circular blocks of 20 consecutive observations, using 2,000 replicates and seed 2024. The block length is a modeling choice. The intervals describe uncertainty within this sample and are sensitive to serial dependence.
+
+The maximum absolute in-sample par repricing error was below 0.000000001 bp for both methods. This checks the calibration equations. Treasury has already smoothed the target curve, so holdout accuracy describes recovery of that published shape. An independent bond-price evaluation would require security-level prices and settlement conventions.
+
+## Data and provenance
+
+The primary source is the US Treasury's nominal Daily Treasury Par Yield Curve. Rates are annual percentage points. The API accepts a date or an inclusive range, requests each year once and returns published dates in order. With a local file the same interface filters Treasury-format CSV records. The supported Treasury history begins in 1990. [Feed specification](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) · [Official CSV archives](https://home.treasury.gov/interest-rates-data-csv-archive/)
+
+```python
+from datetime import date
+from treasury_data import load_rates
+
+observations = load_rates(date(2024, 1, 1), date(2024, 12, 31), csv_path="data/2024.csv")
+row = observations[-1]
+print(row.day, row.par_percent[120], row.missing_months)  # 2024-12-31 4.58 (1.5,)
+```
+
+Each row exposes all known pillars in months. Absent fields, XML nulls, blanks and N/A become None. A numeric zero stays zero. Unpublished dates produce no observation. The 1.5-month pillar began in February 2025, the four-month pillar in October 2022 and the two-month pillar in October 2018. Historical gaps can also occur inside a series. Treasury changed its own interpolation in December 2021. [Treasury series and methodology notes](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)
+
+The frozen sample contains 250 rows from each year and 13 quoted maturities per row. The 2023 file and 2024 observations through December 13 were retrieved from public copies of the Treasury exports. The final 11 dates of 2024 were recovered from Treasury's published table. Tests cross-check all 13 quotes on both year-end dates. The original mirror Git blob IDs are 3bc38c966d00e736289ab5ff03d7e3bbc2181e77 (2023) and 6ae25ddb6e4c28c2bbc5ec349df98f561e120841 (partial 2024). [2023 mirror](https://github.com/cassianoadaniel/Yield-Curve-Models/blob/main/daily-treasury-rates_2023.csv) · [2024 mirror](https://github.com/cassianoadaniel/Yield-Curve-Models/blob/main/daily-treasury-rates_2024.csv) · [Treasury December 2023](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?field_tdr_date_value=202312&type=daily_treasury_yield_curve) · [Treasury December 2024](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?field_tdr_date_value=202412&type=daily_treasury_yield_curve)
+
+### If the live feed changes
+
+During the December 1, 2026 check the web reader returned 404 for the documented annual /pages/xml route and identified the 2025 /pages/xmlview response as text/xml. The parser tries the latter on HTTP 404. The local environment could not resolve the Treasury host, so the annual XML path and agreement of every frozen observation with the live archive remain unverified. The CSV path was exercised end to end. To use the primary-source alternative, download the official archive below and pass its filename as csv_path or --csv. [Treasury CSV, 1990–2024](https://home.treasury.gov/system/files/276/yield-curve-rates-1990-2024.csv)
+
+FRED also distributes constant-maturity series such as DGS3MO, DGS2 and DGS10. For manual recovery, download each available series, align on publication date and retain dots or unavailable tenors as missing. Convert the result to the sample CSV layout and record the source and retrieval date. FRED maturity coverage can differ. [FRED ten-year constant maturity](https://fred.stlouisfed.org/series/DGS10)
+
+## Curve, pricing and diagnostics
+
+Start at D(0) = 1. For a short pillar with annual decimal coupon c and term T of six months or less, solve (1 + cT)D(T) = 1. For each longer pillar, solve D(T) + (c/2) Σ D(k/2) = 1, summing over all semiannual coupon dates through T. Intermediate cash flows depend on the interpolation rule, so each method solves its own knot values. For multi-payment segments the bootstrap brackets and bisects in log-discount space.
+
+* **Log-linear discount** makes the instantaneous forward constant within each segment. For regularly spaced cash flows this gives particularly simple discount ratios.
+* **Linear zero** interpolates z(T) = −log(D(T))/T. This gives continuously varying zero yields and an affine instantaneous forward inside each segment. It can produce a negative local forward even when discount factors decrease at every knot.
+
+Both methods use a constant zero rate between time zero and the shortest available pillar, and reject queries beyond the longest available pillar. Short rates use a simplified simple-interest convention and exact month fractions. Real bill day counts and quotation conversions can differ.
+
+Bond prices use a face value of 100, a fixed annual coupon in percent, regular semiannual cash flows counted backward from maturity, and an end-of-month roll for month-end maturities. The valuation date is settlement. Actual days elapsed divided by actual days in the coupon period determine accrued interest and the fraction of a period to the next payment. On a coupon date the model excludes that day's payment. Dirty price discounts remaining cash flows. Clean price subtracts accrued interest. DV01 is half the dirty-price difference between parallel continuous zero shifts of −1 and +1 bp, per 100 face. This measures a zero-curve shift. A par-quote shock followed by recalibration defines a different sensitivity.
+
+Finite log discounts imply positive discount factors. For each full calibration we additionally test for increasing discounts under a nonnegative-forward assumption. We check the constant forward or both one-sided segment endpoints, with a decimal-rate tolerance of 1e-12. Violations retain their interval and minimum forward. Negative rates can be economically admissible. These checks cover model consistency, and cannot establish the absence of arbitrage across traded securities.
+
+The model covers nominal regular fixed-coupon securities and zero-coupon cash flows within curve support. Auction stubs, settlement lags, holiday rolls, STRIPS quotation conventions, TIPS, FRNs and security-specific liquidity require additional conventions. The two-year comparison covers one market regime.

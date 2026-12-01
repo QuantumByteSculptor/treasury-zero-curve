@@ -1,0 +1,59 @@
+from datetime import date
+
+import pytest
+
+import treasury_data as td
+
+
+def feed(*entries):
+    return ("""<feed xmlns="http://www.w3.org/2005/Atom"
+        xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices"
+        xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata">"""
+        + "".join(entries) + "</feed>").encode()
+
+
+def entry(day, fields):
+    return (f"<entry><content><m:properties><d:NEW_DATE>{day}T00:00:00</d:NEW_DATE>"
+            f"{fields}</m:properties></content></entry>")
+
+
+def test_inclusive_range_and_missing_pillars(monkeypatch):
+    fetched = []
+    def fetch(year):
+        fetched.append(year)
+        if year == 2024:
+            return feed(entry("2024-12-31", "<d:BC_10YEAR>4.38</d:BC_10YEAR>"),
+                        entry("2024-12-30", "<d:BC_10YEAR>4.55</d:BC_10YEAR>"))
+        return feed(entry("2025-01-02", '<d:BC_30YEAR m:null="true"/>'
+                          '<d:BC_3MONTH>0.00</d:BC_3MONTH>'))
+    monkeypatch.setattr(td, "fetch_year", fetch)
+    a, b = td.load_rates(date(2024, 12, 31), date(2025, 1, 2))
+    assert fetched == [2024, 2025]
+    assert (a.day, b.day) == (date(2024, 12, 31), date(2025, 1, 2))
+    assert a.par_percent[120] == 4.38
+    assert 1.5 in a.missing_months and 360 in b.missing_months
+    assert b.par_percent[3] == 0
+    assert td.load_rates(date(2025, 1, 1)) == []
+    assert td.load_rates(b.day) == [b]
+
+
+@pytest.mark.parametrize("fields", ["<d:BC_1MONTH>NaN</d:BC_1MONTH>",
+                                    "<d:BC_8YEAR>3</d:BC_8YEAR>", ""])
+def test_invalid_observation(fields):
+    with pytest.raises(ValueError):
+        td.parse_year(feed(entry("1990-01-02", fields)), 1990)
+
+
+def test_fractional_month():
+    row, = td.parse_year(feed(entry("2025-02-18", "<d:BC_1_5MONTH>4.3</d:BC_1_5MONTH>")), 2025)
+    assert row.par_percent[1.5] == 4.3
+
+
+def test_historical_csv_with_unavailable_pillars(tmp_path):
+    # First Treasury observation, as shown in the official nominal par table.
+    csv = tmp_path / "historical.csv"
+    csv.write_text("Date,3 Mo,6 Mo,1 Yr,2 Yr,3 Yr,5 Yr,7 Yr,10 Yr,20 Yr,30 Yr\n"
+                   "01/02/1990,7.83,7.89,7.81,7.87,7.90,7.87,7.98,7.94,N/A,8.00\n")
+    row, = td.load_rates(date(1990, 1, 2), csv_path=csv)
+    assert row.missing_months == (1, 1.5, 2, 4, 240)
+    assert row.par_percent[120] == 7.94
