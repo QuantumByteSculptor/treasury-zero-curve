@@ -21,6 +21,9 @@ FOCUS = date(2023, 10, 19)
 
 
 def bootstrap_indices(days, block=20):
+    if days < 2 or block < 1:
+        raise ValueError("Bootstrap requires at least two dates and a positive block length")
+    block = min(block, days // 2)
     rng = np.random.default_rng(2024)
     starts = rng.integers(days, size=(2000, (days + block - 1) // block))
     return ((starts[:, :, None] + np.arange(block)) % days).reshape(2000, -1)[:, :days]
@@ -69,8 +72,9 @@ def compare(rows):
             counts = np.isfinite(blocks).sum(axis=1)
             valid = counts > 0
             draws = np.nansum(blocks[valid], axis=1) / counts[valid]
-            low, high = np.percentile(draws, [2.5, 97.5])
-            by_tenor.append((method, m, np.isfinite(values).sum(), np.nanmean(values), low, high))
+            count = np.isfinite(values).sum()
+            low, high = np.percentile(draws, [2.5, 97.5]) if count >= 2 else ("", "")
+            by_tenor.append((method, m, count, np.nanmean(values), low, high))
         errors = np.array([e for d in daily_errors for e in d.values()])
         results[method] = dict(n=errors.size, mae=means.mean(), low=ci[0], high=ci[1],
                                rmse=np.sqrt(np.mean(errors**2)), bias=errors.mean(),

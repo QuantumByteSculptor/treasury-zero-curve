@@ -5,8 +5,9 @@ from math import isfinite
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
-ARCHIVES = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-            "daily-treasury-rate-archives")
+RATES_URL = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates"
+ARCHIVES = f"{RATES_URL}/daily-treasury-rate-archives"
+CURRENT_MONTH_XML = f"{RATES_URL}/current-month/par-yield-curve/xml/current-month.xml"
 NS = {
     "a": "http://www.w3.org/2005/Atom",
     "m": "http://schemas.microsoft.com/ado/2007/08/dataservices/metadata",
@@ -38,13 +39,15 @@ def _parse_archive(body: bytes, first_year: int, last_year: int) -> list[Observa
     if root.tag != f"{{{NS['a']}}}feed":
         raise ValueError("Expected an Atom feed")
     observations = {}
+    seen_dates = set()
     for entry in root.findall("a:entry", NS):
         props = entry.find("a:content/m:properties", NS)
         if props is None:
             raise ValueError("Missing OData properties")
         day = datetime.fromisoformat(props.findtext("d:NEW_DATE", "", NS)).date()
-        if not first_year <= day.year <= last_year or day in observations:
+        if not first_year <= day.year <= last_year or day in seen_dates:
             raise ValueError(f"Unexpected or duplicate observation date {day}")
+        seen_dates.add(day)
         rates = dict.fromkeys(FIELDS.values())
         seen = set()
         for element in props:
@@ -70,7 +73,8 @@ def _parse_archive(body: bytes, first_year: int, last_year: int) -> list[Observa
                     and all(el.tag in metadata for el in props)):
                 continue
             raise ValueError(f"No recognized Treasury pillars on {day}")
-        observations[day] = Observation(day, rates)
+        if any(rate is not None for rate in rates.values()):
+            observations[day] = Observation(day, rates)
     return [observations[d] for d in sorted(observations)]
 
 
@@ -101,18 +105,27 @@ def load_rates(start: date, end: date | None = None, *, csv_path=None) -> list[O
         raise ValueError("Treasury par yield history starts in 1990")
     if csv_path is not None:
         return [r for r in read_csv(csv_path) if start <= r.day <= end]
-    result = []
+    today = date.today()
+    month_start = today.replace(day=1)
+    result = {}
     year = start.year
-    while year <= end.year:
+    while year <= min(end.year, today.year):
         first, last = archive_period(year)
+        if year == today.year and start >= month_start:
+            break
         rows = _parse_archive(fetch_year(year), first, last)
         observed = {r.day.year for r in rows}
-        for required in range(year, min(last, end.year, date.today().year - 1) + 1):
+        for required in range(year, min(last, end.year, today.year - 1) + 1):
             if required not in observed:
                 raise ValueError(f"No records for {required} in Treasury archive {first}-{last}")
         year = last + 1
-        result.extend(row for row in rows if start <= row.day <= end)
-    return result
+        result.update((row.day, row) for row in rows if start <= row.day <= end)
+    if start <= today and end >= month_start:
+        with urlopen(CURRENT_MONTH_XML, timeout=30) as response:
+            # At the start of January the latest published month may still be December.
+            rows = _parse_archive(response.read(), today.year - 1, today.year)
+        result.update((row.day, row) for row in rows if start <= row.day <= end)
+    return [result[day] for day in sorted(result)]
 
 
 def read_csv(path):
@@ -122,6 +135,7 @@ def read_csv(path):
     labels = {f"{m:g} Mo" if m < 12 else f"{m // 12} Yr": m for m in FIELDS.values()}
     labels["1.5 Month"] = 1.5
     observations = {}
+    seen_dates = set()
     with open(path, newline="", encoding="utf-8-sig") as source:
         reader = csv.DictReader(source)
         header = reader.fieldnames or []
@@ -133,8 +147,9 @@ def read_csv(path):
             if None in record or None in record.values():
                 raise ValueError(f"Malformed CSV row at line {reader.line_num}")
             day = datetime.strptime(record["Date"], "%m/%d/%Y").date()
-            if day in observations:
+            if day in seen_dates:
                 raise ValueError(f"Duplicate observation date {day}")
+            seen_dates.add(day)
             rates = dict.fromkeys(FIELDS.values())
             for label in labels.keys() & record.keys():
                 months = labels[label]
@@ -143,5 +158,6 @@ def read_csv(path):
                     rates[months] = float(raw)
                     if not isfinite(rates[months]):
                         raise ValueError(f"Invalid {label} on {day}")
-            observations[day] = Observation(day, rates)
+            if any(rate is not None for rate in rates.values()):
+                observations[day] = Observation(day, rates)
     return [observations[d] for d in sorted(observations)]

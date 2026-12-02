@@ -41,6 +41,8 @@ On every observed day, remove each of the 11 interior quotes separately, recalib
 
 The **paired** difference in daily MAE (linear zero minus log-linear discount) is −0.59 bp, with a 95% interval of −0.81 to −0.35 bp. Each bootstrap draw uses identical dates for both methods. At one year, the MAEs are 8.38 and 18.79 bp respectively. At twenty years they are 20.65 and 16.84 bp. The latter holdout leaves a twenty-year gap between the surviving ten- and thirty-year pillars. The per-tenor intervals are pointwise and use only observed quotes. The CSV includes their counts. [Error statistics by maturity](figures/tenor-errors.csv)
 
+For short evaluation samples the block length is capped at half the number of dates (rounded down), with a minimum sample of two dates. A maturity observed on only one date has a point estimate and no interval. The published 500-date analysis uses the full 20-day blocks.
+
 ### Sensitivity to the benchmark and maturity mix
 
 | Held-out targets | Log-linear discount | Linear zero | Direct linear par |
@@ -72,7 +74,7 @@ The 20 November operation contributes 91.6% of the total absolute error for log-
 
 ## Data and provenance
 
-The primary source is the US Treasury's nominal Daily Treasury Par Yield Curve. Rates are annual percentage points. The API accepts a date or an inclusive range, downloads each required XML archive once and returns published dates in order. With a local file the same interface filters Treasury-format CSV records. The supported Treasury history begins in 1990. [Feed specification](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) · [Official CSV archives](https://home.treasury.gov/interest-rates-data-csv-archive/)
+The primary source is the US Treasury's nominal Daily Treasury Par Yield Curve. Rates are annual percentage points. The API accepts a date or an inclusive range, downloads each required XML archive once and returns published dates in order. For the current month the loader uses the live Treasury XML and gives it precedence on overlapping dates. Earlier months use the archive containing the requested dates. Rows with all quotes missing are omitted in both formats, and a published zero is retained. With a local file the same interface filters Treasury-format CSV records. The supported Treasury history begins in 1990. [Feed specification](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) · [Official CSV archives](https://home.treasury.gov/interest-rates-data-csv-archive/)
 
 ```python
 from datetime import date
