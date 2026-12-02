@@ -65,7 +65,8 @@ def plot_errors(records):
     for i, method in enumerate(METHODS):
         group = [r for r in records if r[0] == method]
         x = np.arange(len(tenors)) + (i-.5)*.24
-        means, lows, highs = np.asarray([r[3:6] for r in group]).T
+        means, lows, highs = np.asarray([[r[3], r[4] if r[4] != "" else np.nan,
+                                           r[5] if r[5] != "" else np.nan] for r in group]).T
         ax.vlines(x, lows, highs, color=COLORS[i], lw=1.6)
         ax.scatter(x, means, marker=("o", "D")[i], color=COLORS[i], label=LABEL[method], s=32)
     labels = [f"{m:g}m" if m < 12 else f"{m/12:g}y" for m in tenors]

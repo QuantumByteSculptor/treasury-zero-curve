@@ -24,3 +24,19 @@ jobs:
               row, = load_rates(day)
               print(row.day, row.par_percent[120])
           PY
+      - name: Confirm the current-month XML reaches the loader
+        run: |
+          python - <<'PY'
+          from datetime import date
+          from urllib.request import urlopen
+          from treasury_data import CURRENT_MONTH_XML, _parse_archive, load_rates
+
+          today = date.today()
+          with urlopen(CURRENT_MONTH_XML, timeout=30) as response:
+              published = _parse_archive(response.read(), today.year - 1, today.year)
+          assert published, "Treasury's current-month feed contains no priced observations"
+          latest = published[-1]
+          assert (today - latest.day).days in range(8), latest.day
+          assert load_rates(latest.day) == [latest]
+          print(f"Latest directly retrieved Treasury observation: {latest.day}")
+          PY

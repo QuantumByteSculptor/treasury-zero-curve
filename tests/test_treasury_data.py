@@ -94,3 +94,44 @@ def test_fractional_month_csv_alias(tmp_path, header, valid):
     else:
         with pytest.raises(ValueError, match="Unexpected Treasury CSV columns"):
             td.read_csv(path)
+
+
+def test_current_month_uses_feed_and_overrides_archive(monkeypatch):
+    class FixedDate(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 4)
+
+    monkeypatch.setattr(td, "date", FixedDate)
+    calls = []
+
+    def download(url, timeout):
+        from io import BytesIO
+
+        calls.append(url)
+        if url == td.CURRENT_MONTH_XML:
+            return BytesIO(feed(entry("2026-12-01", "<d:BC_1MONTH>3.9</d:BC_1MONTH>"),
+                                entry("2026-12-02", "<d:BC_1MONTH>4.0</d:BC_1MONTH>")))
+        assert url == f"{td.ARCHIVES}/par-yield-curve-rates-2026.xml"
+        return BytesIO(feed(entry("2026-11-30", "<d:BC_1MONTH>3.7</d:BC_1MONTH>"),
+                            entry("2026-12-01", "<d:BC_1MONTH>3.8</d:BC_1MONTH>")))
+
+    monkeypatch.setattr(td, "urlopen", download)
+    row, = td.load_rates(date(2026, 12, 2))
+    assert row.par_percent[1] == 4.0
+    assert calls == [td.CURRENT_MONTH_XML]
+    rows = td.load_rates(date(2026, 11, 30), date(2026, 12, 2))
+    assert [r.par_percent[1] for r in rows] == [3.7, 3.9, 4.0]
+    assert calls[-2:] == [f"{td.ARCHIVES}/par-yield-curve-rates-2026.xml", td.CURRENT_MONTH_XML]
+
+
+def test_empty_quotes_are_omitted_but_zero_is_observed(tmp_path):
+    body = feed(entry("2024-01-01", '<d:BC_1MONTH m:null="true"/>'),
+                entry("2024-01-02", "<d:BC_1MONTH>0</d:BC_1MONTH>"))
+    path = tmp_path / "rates.csv"
+    path.write_text("Date,1 Mo,3 Mo\n01/01/2024,N/A,\n01/02/2024,0,\n")
+    xml_rows = td.parse_year(body, 2024)
+    assert xml_rows == td.read_csv(path)
+    row, = xml_rows
+    assert row.day == date(2024, 1, 2) and row.par_percent[1] == 0
+    assert td.load_rates(date(2024, 1, 1), csv_path=path) == []
