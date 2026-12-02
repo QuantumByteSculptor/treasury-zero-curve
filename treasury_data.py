@@ -120,12 +120,14 @@ def read_csv(path):
     import csv
 
     labels = {f"{m:g} Mo" if m < 12 else f"{m // 12} Yr": m for m in FIELDS.values()}
+    labels["1.5 Month"] = 1.5
     observations = {}
     with open(path, newline="", encoding="utf-8-sig") as source:
         reader = csv.DictReader(source)
         header = reader.fieldnames or []
         if ("Date" not in header or not labels.keys() & set(header)
-                or set(header) - labels.keys() - {"Date"} or len(header) != len(set(header))):
+                or set(header) - labels.keys() - {"Date"} or len(header) != len(set(header))
+                or {"1.5 Mo", "1.5 Month"} <= set(header)):
             raise ValueError(f"Unexpected Treasury CSV columns: {header}")
         for record in reader:
             if None in record or None in record.values():
@@ -134,8 +136,9 @@ def read_csv(path):
             if day in observations:
                 raise ValueError(f"Duplicate observation date {day}")
             rates = dict.fromkeys(FIELDS.values())
-            for label, months in labels.items():
-                raw = record.get(label, "").strip()
+            for label in labels.keys() & record.keys():
+                months = labels[label]
+                raw = record[label].strip()
                 if raw not in {"", "N/A"}:
                     rates[months] = float(raw)
                     if not isfinite(rates[months]):

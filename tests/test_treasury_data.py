@@ -83,3 +83,14 @@ def test_grouped_archive_loaded_once_and_display_only_date_omitted(monkeypatch):
     assert fetched == [2010]
     assert (a.day, a.par_percent[3]) == (date(2010, 12, 31), 0)
     assert b.day == date(2011, 1, 3)
+
+
+@pytest.mark.parametrize("header,valid", [("1.5 Month", True), ("1.5 Mo,1.5 Month", False)])
+def test_fractional_month_csv_alias(tmp_path, header, valid):
+    path = tmp_path / "rates.csv"
+    path.write_text(f"Date,{header}\n02/18/2025,4.2" + ("\n" if valid else ",4.3\n"))
+    if valid:
+        assert td.read_csv(path)[0].par_percent[1.5] == 4.2
+    else:
+        with pytest.raises(ValueError, match="Unexpected Treasury CSV columns"):
+            td.read_csv(path)
