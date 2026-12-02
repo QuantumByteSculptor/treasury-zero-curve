@@ -1,0 +1,37 @@
+name: Test and reproduce
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - run: python market_prices.py && python evaluate.py
+      - name: Compare reproduced metrics within floating-point tolerance
+        run: |
+          python - <<'PY'
+          import json, math, subprocess
+          from pathlib import Path
+          path = "figures/robustness.json"
+          def compare(a, b):
+              if isinstance(a, dict):
+                  assert a.keys() == b.keys()
+                  for key in a:
+                      compare(a[key], b[key])
+              elif isinstance(a, list):
+                  assert len(a) == len(b)
+                  for x, y in zip(a, b):
+                      compare(x, y)
+              elif isinstance(a, float):
+                  assert math.isclose(a, b, rel_tol=1e-10, abs_tol=1e-10), (a, b)
+              else:
+                  assert a == b, (a, b)
+          compare(json.loads(subprocess.check_output(["git", "show", f"HEAD:{path}"])),
+                  json.loads(Path(path).read_text()))
+          PY

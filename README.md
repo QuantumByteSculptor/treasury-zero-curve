@@ -41,6 +41,16 @@ On every observed day, remove each of the 11 interior quotes separately, recalib
 
 The **paired** difference in daily MAE (linear zero minus log-linear discount) is −0.59 bp, with a 95% interval of −0.81 to −0.35 bp. Each bootstrap draw uses identical dates for both methods. At one year, the MAEs are 8.38 and 18.79 bp respectively. At twenty years they are 20.65 and 16.84 bp. The latter holdout leaves a twenty-year gap between the surviving ten- and thirty-year pillars. The per-tenor intervals are pointwise and use only observed quotes. The CSV includes their counts. [Error statistics by maturity](figures/tenor-errors.csv)
 
+### Sensitivity to the benchmark and maturity mix
+
+| Held-out targets | Log-linear discount | Linear zero | Direct linear par |
+|---|---:|---:|---:|
+| All 11 interior maturities | 8.00 | 7.42 | 7.50 |
+| Excluding the 1-year target | 6.93 | 7.32 | 7.40 |
+| Targets of 2 years and longer | 7.93 | 9.43 | 9.60 |
+
+Values are daily-weighted MAE in bp. Direct linear par joins the nearest surviving par quotes in maturity space and supplies a yield-recovery benchmark. The mean paired difference between linear zero and this baseline is −0.080 bp (95% interval −0.122 to −0.037), below the 1 bp reporting increment of an individual quote. The ordering between bootstraps reverses when the 1-year error is excluded from scoring. The 1-year quote remains available when other maturities are withheld. The paired interval favors linear zero for the complete maturity set across block lengths of 5, 10, 20, 40 and 60 observations. [Machine-readable results](figures/robustness.json)
+
 The maximum absolute in-sample par repricing error was below 3 × 10⁻¹³ bp for both methods. This checks the calibration equations. Treasury has already smoothed the target curve, so holdout accuracy describes recovery of that published shape. The separate execution benchmark below uses security-level prices and settlement dates.
 
 ## Executed Treasury buyback prices
@@ -55,6 +65,8 @@ Fit each method to the operation day's CMT curve and apply it to the security's 
 | Linear zero | 0.3354 | 0.5676 | +0.3352 | 1.4876 |
 
 All four metrics are dollars per $100 face. On November 20, both methods overpriced all 14 accepted long bonds, with MAEs of 1.0934 and 0.9702 respectively. On the other three dates, each method's operation-level MAE was below 0.051. These dates were selected to cover several maturity buckets. Operations differ in maturity, liquidity and timing. A daily par curve can reflect information arriving after the buyback. With only four operation dates, this comparison cannot isolate those effects or establish performance across the secondary market. [Input observations](data/buybacks-2024.csv) · [Prices and signed errors by CUSIP](figures/buyback-prices.csv)
+
+The 20 November operation contributes 91.6% of the total absolute error for log-linear discount and 92.0% for linear zero. Excluding that operation, MAE falls to $0.047 and $0.039 per $100 face, respectively. These four operations provide case-level evidence. The operation-day Treasury CMT curve uses indicative bid-side quotations near 3:30 p.m. New York time, so the comparison can include intraday movements between the buyback and the CMT snapshot. [Treasury yield curve methodology](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/treasury-yield-curve-methodology)
 
 ![Model minus executed clean price for each accepted security, grouped by date](figures/buyback-prices.png)
 
