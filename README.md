@@ -117,3 +117,8 @@ Finite log discounts imply positive discount factors. For each full calibration 
 Analytic regression tests also generate par quotes from a known flat continuous zero rate, then compare recovered discount factors and zero rates at unseen maturities. Cases include negative, zero and near-zero rates. These tests complement the historical cash-flow repricing checks.
 
 The model covers nominal regular fixed-coupon securities and zero-coupon cash flows within curve support. Auction stubs, automatic settlement calendars, holiday rolls, STRIPS quotation conventions, TIPS, FRNs and security-specific liquidity require additional conventions. The two-year comparison covers one market regime.
+
+## License
+
+The project's original source code and documentation are available under the [MIT License](LICENSE).
+Third-party datasets and archived inputs remain subject to the terms of their respective sources.
