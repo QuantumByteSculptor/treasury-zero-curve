@@ -28,7 +28,7 @@ python3 -m venv .venv
 .venv/bin/python cli.py 2024-12-31 --csv data/2024.csv --plot year-end.pdf
 ```
 
-The evaluation writes the [individual predictions](figures/holdouts.csv), [flagged forward intervals](figures/violations.csv), figure and PDF. Absolute error uses the recovered **par** yield. Comparing the omitted par quote directly to a fitted zero would mix two different rates.
+The evaluation writes the [individual predictions](figures/holdouts.csv), [flagged forward intervals](figures/violations.csv), and evaluation figures. Absolute error uses the recovered **par** yield. Comparing the omitted par quote directly to a fitted zero would mix two different rates.
 
 ## Results
 
